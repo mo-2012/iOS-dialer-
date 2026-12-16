@@ -1,20 +1,46 @@
 name: Build APK
-on: [push, workflow_dispatch]
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
 jobs:
-  apk:
+  build:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
       - name: Install Android tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y aapt dalvik-exchange zipalign apksigner android-sdk-platform-23 default-jdk-headless
+          sudo apt-get install -y aapt zipalign apksigner dalvik-exchange android-sdk-platform-23 unzip
+
       - name: Build
         run: |
-          mkdir app && unzip -q Phone-source_v8.3.zip -d app
-          cd app && bash build.sh
-      - uses: actions/upload-artifact@v4
+          set -e
+          if [ -f build.sh ]; then
+            SRC=.
+          else
+            ZIP=$(ls -1 Phone-source*.zip | sort -V | tail -n 1)
+            echo "using $ZIP"
+            unzip -oq "$ZIP" -d work
+            SRC=$(dirname "$(find work -name build.sh | head -n 1)")
+          fi
+          cd "$SRC"
+          [ -f key.jks ] || echo "::warning::key.jks is missing, a new key will be made and the APK will not install over the old one"
+          bash build.sh
+          cp out/Phone.apk "$GITHUB_WORKSPACE/Phone.apk"
+
+      - uses: actions/upload-artifact@v7
         with:
           name: Phone-apk
-          path: app/out/Phone.apk
+          path: Phone.apk
           
