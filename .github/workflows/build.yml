@@ -1,0 +1,20 @@
+name: Build APK
+on: [push, workflow_dispatch]
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Android tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y aapt dalvik-exchange zipalign apksigner android-sdk-platform-23 default-jdk-headless
+      - name: Build
+        run: |
+          mkdir app && unzip -q Phone-source_v7.1.zip -d app
+          cd app && bash build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Phone-apk
+          path: app/out/Phone.apk
+          
