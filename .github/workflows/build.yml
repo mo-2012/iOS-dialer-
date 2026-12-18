@@ -36,6 +36,38 @@ jobs:
           echo "Building from: $BEST (versionCode $BESTV)"
           echo "SRC_DIR=$BEST" >> "$GITHUB_ENV"
 
+      - name: Make the code compile on android.jar API 23 (ShortcutManager via reflection)
+        run: |
+          cat > "$RUNNER_TEMP/patch.py" <<'PYEOF'
+          import sys
+          p = sys.argv[1]
+          s = open(p, encoding='utf-8').read()
+          a = '''        android.content.pm.ShortcutManager sm = (android.content.pm.ShortcutManager) getSystemService(android.content.pm.ShortcutManager.class);
+                  if (sm == null || !sm.isRequestPinShortcutSupported()) return false;
+          '''
+          b = '''        Object sm = getSystemService("shortcut");
+                  Class<?> smc = Class.forName("android.content.pm.ShortcutManager");
+                  if (sm == null || !((Boolean) smc.getMethod("isRequestPinShortcutSupported").invoke(sm))) return false;
+          '''
+          if a not in s:
+              print("already patched or different code, skipping"); sys.exit(0)
+          s = s.replace(a, b)
+          i = s.index('        android.content.pm.ShortcutInfo si = new')
+          e = '        return sm.requestPinShortcut(si, null);\n'
+          j = s.index(e, i) + len(e)
+          s = s[:i] + '''        Class<?> bc = Class.forName("android.content.pm.ShortcutInfo$Builder");
+                  Object bd = bc.getConstructor(android.content.Context.class, String.class).newInstance(MainActivity.this, "c" + n.replaceAll("\\\\W", ""));
+                  bd = bc.getMethod("setShortLabel", CharSequence.class).invoke(bd, name == null || name.length() == 0 ? n : name);
+                  bd = bc.getMethod("setIcon", android.graphics.drawable.Icon.class).invoke(bd, android.graphics.drawable.Icon.createWithBitmap(bm));
+                  bd = bc.getMethod("setIntent", Intent.class).invoke(bd, call);
+                  Object si = bc.getMethod("build").invoke(bd);
+                  return (Boolean) smc.getMethod("requestPinShortcut", Class.forName("android.content.pm.ShortcutInfo"), android.content.IntentSender.class).invoke(sm, si, null);
+          ''' + s[j:]
+          open(p, 'w', encoding='utf-8').write(s)
+          print("patched ShortcutManager -> reflection")
+          PYEOF
+          python3 "$RUNNER_TEMP/patch.py" "$SRC_DIR/src/com/myphone/dialer/MainActivity.java"
+
       - name: Build debug APK
         working-directory: ${{ env.SRC_DIR }}
         run: |
