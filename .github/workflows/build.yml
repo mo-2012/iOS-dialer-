@@ -14,27 +14,35 @@ jobs:
       - name: Install build tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y aapt apksigner zipalign dalvik-exchange libandroid-23-java default-jdk-headless unzip
+          sudo apt-get install -y aapt apksigner zipalign dalvik-exchange libandroid-23-java default-jdk-headless
 
-      - name: Unzip the source
+      - name: Find the newest source (unzips any .zip in the repo)
         run: |
-          ZIP=$(ls *.zip 2>/dev/null | sort -V | tail -n 1)
-          if [ -z "$ZIP" ]; then echo "No .zip file found in the repo root"; exit 1; fi
-          echo "Using $ZIP"
-          rm -rf work && mkdir work
-          unzip -q "$ZIP" -d work
-          B=$(find work -name build.sh | head -n 1)
-          if [ -z "$B" ]; then echo "build.sh not found inside $ZIP"; exit 1; fi
-          echo "SRC_DIR=$(dirname "$B")" >> "$GITHUB_ENV"
+          i=0
+          while IFS= read -r Z; do
+            i=$((i+1)); mkdir -p "$RUNNER_TEMP/z$i"
+            echo "Unzipping: $Z"
+            unzip -q -o "$Z" -d "$RUNNER_TEMP/z$i" || true
+          done < <(find . -iname '*.zip' -not -path './.git/*')
+          BEST=""; BESTV=-1
+          while IFS= read -r M; do
+            V=$(grep -o 'android:versionCode="[0-9]*"' "$M" | head -1 | grep -o '[0-9]*')
+            D=$(dirname "$M")
+            [ -f "$D/build.sh" ] || continue
+            echo "candidate: $D (versionCode ${V:-?}, $(grep -o 'android:versionName="[^"]*"' "$M" | head -1))"
+            if [ "${V:-0}" -gt "$BESTV" ]; then BESTV=${V:-0}; BEST=$D; fi
+          done < <(find . "$RUNNER_TEMP" -name AndroidManifest.xml -not -path '*/.git/*' -not -path '*/out/*')
+          if [ -z "$BEST" ]; then echo "No source folder with build.sh + AndroidManifest.xml found"; exit 1; fi
+          echo "Building from: $BEST (versionCode $BESTV)"
+          echo "SRC_DIR=$BEST" >> "$GITHUB_ENV"
 
       - name: Build debug APK
+        working-directory: ${{ env.SRC_DIR }}
         run: |
-          cd "$SRC_DIR"
           chmod +x build.sh
           ./build.sh debug
-          cp out/Phone-debug.apk "$GITHUB_WORKSPACE/Phone-debug.apk"
 
       - uses: actions/upload-artifact@v4
         with:
           name: Phone-debug-apk
-          path: Phone-debug.apk
+          path: ${{ env.SRC_DIR }}/out/Phone-debug.apk
