@@ -16,25 +16,25 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y aapt apksigner zipalign dalvik-exchange libandroid-23-java default-jdk-headless
 
-      - name: Unzip the 8.12 source zip (if the repo holds the zip itself)
+      - name: Find the newest source (unzips any .zip in the repo)
         run: |
-          Z=$(find . -iname '*8_12*.zip' -not -path './.git/*' | head -1)
-          if [ -n "$Z" ]; then
+          i=0
+          while IFS= read -r Z; do
+            i=$((i+1)); mkdir -p "$RUNNER_TEMP/z$i"
             echo "Unzipping: $Z"
-            mkdir -p "$RUNNER_TEMP/src812"
-            unzip -q -o "$Z" -d "$RUNNER_TEMP/src812"
-          else
-            echo "No 8_12 zip in the repo, using the files as they are"
-          fi
-
-      - name: Find the 8.12 source folder
-        run: |
-          M=$(grep -rl --include=AndroidManifest.xml 'android:versionName="8.12"' . "$RUNNER_TEMP/src812" 2>/dev/null | head -1)
-          if [ -z "$M" ]; then echo "No AndroidManifest.xml with versionName 8.12 found"; exit 1; fi
-          D=$(dirname "$M")
-          [ -f "$D/build.sh" ] || { echo "build.sh missing in $D"; exit 1; }
-          echo "Building from: $D"
-          echo "SRC_DIR=$D" >> "$GITHUB_ENV"
+            unzip -q -o "$Z" -d "$RUNNER_TEMP/z$i" || true
+          done < <(find . -iname '*.zip' -not -path './.git/*')
+          BEST=""; BESTV=-1
+          while IFS= read -r M; do
+            V=$(grep -o 'android:versionCode="[0-9]*"' "$M" | head -1 | grep -o '[0-9]*')
+            D=$(dirname "$M")
+            [ -f "$D/build.sh" ] || continue
+            echo "candidate: $D (versionCode ${V:-?}, $(grep -o 'android:versionName="[^"]*"' "$M" | head -1))"
+            if [ "${V:-0}" -gt "$BESTV" ]; then BESTV=${V:-0}; BEST=$D; fi
+          done < <(find . "$RUNNER_TEMP" -name AndroidManifest.xml -not -path '*/.git/*' -not -path '*/out/*')
+          if [ -z "$BEST" ]; then echo "No source folder with build.sh + AndroidManifest.xml found"; exit 1; fi
+          echo "Building from: $BEST (versionCode $BESTV)"
+          echo "SRC_DIR=$BEST" >> "$GITHUB_ENV"
 
       - name: Build debug APK
         working-directory: ${{ env.SRC_DIR }}
@@ -44,6 +44,5 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: Phone-8.12-debug-apk
+          name: Phone-debug-apk
           path: ${{ env.SRC_DIR }}/out/Phone-debug.apk
-          
