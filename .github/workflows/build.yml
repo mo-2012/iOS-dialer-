@@ -2,47 +2,48 @@ name: Build APK
 
 on:
   push:
+    branches: [main, master]
+  pull_request:
   workflow_dispatch:
-
-permissions:
-  contents: read
 
 jobs:
   build:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
-
-      - name: Install Android tools
+      - name: Install build tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y aapt zipalign apksigner dalvik-exchange android-sdk-platform-23 unzip
+          sudo apt-get install -y aapt apksigner zipalign dalvik-exchange libandroid-23-java default-jdk-headless
 
+      # Debug APK: always built, signed with a throw-away debug key (for testing only)
       - name: Build debug APK
         run: |
-          set -e
-          if [ -f build.sh ]; then
-            SRC=.
-          else
-            # newest zip by version number (v8_5_1 is newer than v8_5)
-            ZIP=$(ls -1 Phone-source*.zip | sed -E 's/^Phone-source_v//; s/\.zip$//' | tr '_' '.' | sort -V | tail -n 1)
-            ZIP=$(ls -1 Phone-source*.zip | while read f; do v=$(echo "$f" | sed -E 's/^Phone-source_v//; s/\.zip$//' | tr '_' '.'); [ "$v" = "$ZIP" ] && echo "$f"; done | head -n 1)
-            echo "using $ZIP"
-            unzip -oq "$ZIP" -d work
-            SRC=$(dirname "$(find work -name build.sh | head -n 1)")
-          fi
-          cd "$SRC"
           chmod +x build.sh
           ./build.sh debug
-          cp out/Phone-debug.apk "$GITHUB_WORKSPACE/Phone-debug.apk"
-
       - uses: actions/upload-artifact@v4
         with:
           name: Phone-debug-apk
-          path: Phone-debug.apk
-          
+          path: out/Phone-debug.apk
+
+      # Release APK: only when the signing secrets exist (Settings > Secrets and variables > Actions)
+      #   PHONE_KEYSTORE_BASE64  = base64 of your release .jks   (base64 -w0 phone-release.jks)
+      #   PHONE_KS_PASS, PHONE_KEY_ALIAS, and optionally PHONE_KEY_PASS
+      - name: Build release APK
+        env:
+          KS_B64: ${{ secrets.PHONE_KEYSTORE_BASE64 }}
+          PHONE_KS_PASS: ${{ secrets.PHONE_KS_PASS }}
+          PHONE_KEY_ALIAS: ${{ secrets.PHONE_KEY_ALIAS }}
+          PHONE_KEY_PASS: ${{ secrets.PHONE_KEY_PASS }}
+        run: |
+          if [ -z "$KS_B64" ]; then echo "No signing secrets: skipping release build"; exit 0; fi
+          echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
+          export PHONE_KS="$RUNNER_TEMP/release.jks"
+          ./build.sh release
+          rm -f "$RUNNER_TEMP/release.jks"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Phone-release-apk
+          path: out/Phone.apk
+          if-no-files-found: ignore
