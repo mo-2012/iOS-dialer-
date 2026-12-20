@@ -2,11 +2,21 @@ name: Build APK
 
 on:
   push:
+    branches: [main, master]
+  pull_request:
   workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
 
@@ -23,17 +33,28 @@ jobs:
           echo "$ANDROID_HOME/build-tools/34.0.0" >> "$GITHUB_PATH"
           echo "ANDROID_PLATFORMS=$ANDROID_HOME/platforms" >> "$GITHUB_ENV"
 
-      - name: dalvik-exchange shim using d8
+      # build.sh calls dalvik-exchange; this shim does the same job with d8
+      - name: dalvik-exchange shim (d8)
         run: |
           mkdir -p "$HOME/bin"
-          printf '%s\n' '#!/usr/bin/env bash' 'set -e' \
-            'for a in "$@"; do case "$a" in --output=*) OUT=${a#--output=};; --dex) ;; *) DIR=$a;; esac; done' \
-            'T=$(mktemp -d)' \
-            'd8 --min-api 23 --output "$T" $(find "$DIR" -name "*.class")' \
-            'mv "$T/classes.dex" "$OUT"' > "$HOME/bin/dalvik-exchange"
+          cat > "$HOME/bin/dalvik-exchange" <<'EOF2'
+          #!/usr/bin/env bash
+          set -e
+          for a in "$@"; do
+            case "$a" in
+              --output=*) OUT=${a#--output=};;
+              --dex) ;;
+              *) DIR=$a;;
+            esac
+          done
+          T=$(mktemp -d)
+          d8 --min-api 23 --lib "$ANDROID_PLATFORMS/android-34/android.jar" --output "$T" $(find "$DIR" -name '*.class')
+          mv "$T/classes.dex" "$OUT"
+          EOF2
           chmod +x "$HOME/bin/dalvik-exchange"
           echo "$HOME/bin" >> "$GITHUB_PATH"
 
+      # Debug APK: signed with the throw-away debug key (testing only)
       - name: Build debug APK
         run: |
           chmod +x build.sh
@@ -42,4 +63,25 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: Phone-debug-apk
-          path: out/*.apk
+          path: out/Phone-debug.apk
+
+      # Release APK: only when these secrets exist (Settings > Secrets and variables > Actions):
+      #   PHONE_KEYSTORE_BASE64 (base64 -w0 phone-release.jks), PHONE_KS_PASS, PHONE_KEY_ALIAS, optional PHONE_KEY_PASS
+      - name: Build release APK
+        env:
+          KS_B64: ${{ secrets.PHONE_KEYSTORE_BASE64 }}
+          PHONE_KS_PASS: ${{ secrets.PHONE_KS_PASS }}
+          PHONE_KEY_ALIAS: ${{ secrets.PHONE_KEY_ALIAS }}
+          PHONE_KEY_PASS: ${{ secrets.PHONE_KEY_PASS }}
+        run: |
+          if [ -z "$KS_B64" ]; then echo "No signing secrets: skipping release build"; exit 0; fi
+          echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
+          export PHONE_KS="$RUNNER_TEMP/release.jks"
+          ./build.sh release
+          rm -f "$RUNNER_TEMP/release.jks"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Phone-release-apk
+          path: out/Phone.apk
+          if-no-files-found: ignore
