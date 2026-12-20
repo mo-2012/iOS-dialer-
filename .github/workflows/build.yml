@@ -20,11 +20,18 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # build.sh may sit in a sub-folder of the repo (e.g. src/): find it once, use it everywhere
+      # Finds build.sh in the repo; if the project was uploaded as a .zip (e.g. Phone-source_v9_2.zip) it unpacks it first
       - name: Locate project folder
         run: |
           F=$(find . -name build.sh -not -path './.git/*' | head -n 1)
-          [ -n "$F" ] || { echo "build.sh not found in the repo"; exit 1; }
+          if [ -z "$F" ]; then
+            Z=$(ls ./Phone-source_v*.zip ./*.zip 2>/dev/null | awk '!seen[$0]++' | sort -V | tail -n 1 || true)
+            [ -n "$Z" ] || { echo "No build.sh and no source .zip found in the repo root"; exit 1; }
+            echo "unpacking $Z"
+            mkdir -p _proj && unzip -q "$Z" -d _proj
+            F=$(find _proj -name build.sh | head -n 1)
+          fi
+          [ -n "$F" ] || { echo "build.sh not found"; exit 1; }
           echo "APP_DIR=$(dirname "$F")" >> "$GITHUB_ENV"
           echo "project folder: $(dirname "$F")"
 
