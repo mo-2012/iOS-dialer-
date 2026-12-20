@@ -20,6 +20,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # build.sh may sit in a sub-folder of the repo (e.g. src/): find it once, use it everywhere
+      - name: Locate project folder
+        run: |
+          F=$(find . -name build.sh -not -path './.git/*' | head -n 1)
+          [ -n "$F" ] || { echo "build.sh not found in the repo"; exit 1; }
+          echo "APP_DIR=$(dirname "$F")" >> "$GITHUB_ENV"
+          echo "project folder: $(dirname "$F")"
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -56,6 +64,7 @@ jobs:
 
       # Debug APK: signed with the throw-away debug key (testing only)
       - name: Build debug APK
+        working-directory: ${{ env.APP_DIR }}
         run: |
           chmod +x build.sh
           ./build.sh debug
@@ -63,7 +72,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: Phone-debug-apk
-          path: out/Phone-debug.apk
+          path: ${{ env.APP_DIR }}/out/Phone-debug.apk
 
       # Release APK: only when these secrets exist (Settings > Secrets and variables > Actions):
       #   PHONE_KEYSTORE_BASE64 (base64 -w0 phone-release.jks), PHONE_KS_PASS, PHONE_KEY_ALIAS, optional PHONE_KEY_PASS
@@ -73,6 +82,7 @@ jobs:
           PHONE_KS_PASS: ${{ secrets.PHONE_KS_PASS }}
           PHONE_KEY_ALIAS: ${{ secrets.PHONE_KEY_ALIAS }}
           PHONE_KEY_PASS: ${{ secrets.PHONE_KEY_PASS }}
+        working-directory: ${{ env.APP_DIR }}
         run: |
           if [ -z "$KS_B64" ]; then echo "No signing secrets: skipping release build"; exit 0; fi
           echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
@@ -83,5 +93,5 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: Phone-release-apk
-          path: out/Phone.apk
+          path: ${{ env.APP_DIR }}/out/Phone.apk
           if-no-files-found: ignore
